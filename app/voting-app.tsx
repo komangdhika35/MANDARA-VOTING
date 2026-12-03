@@ -194,6 +194,7 @@ type MpkSelections = Record<MpkPosition, string | null>;
 type CandidateSelections = Partial<Record<"osis" | "ky", string>>;
 
 const GUEST_STORAGE_KEY = "suara-mandara-guest-nis";
+const GUEST_ACCESS_STORAGE_KEY = "suara-mandara-guest-access-session";
 
 function readStoredGuestNis(): string | null {
   try {
@@ -219,6 +220,30 @@ function clearGuestNis(): void {
   }
 }
 
+function readGuestAccessSession(): boolean {
+  try {
+    return window.sessionStorage.getItem(GUEST_ACCESS_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function storeGuestAccessSession(): void {
+  try {
+    window.sessionStorage.setItem(GUEST_ACCESS_STORAGE_KEY, "1");
+  } catch {
+    // SessionStorage tidak tersedia; login tetap bisa dipakai pada halaman ini.
+  }
+}
+
+function clearGuestAccessSession(): void {
+  try {
+    window.sessionStorage.removeItem(GUEST_ACCESS_STORAGE_KEY);
+  } catch {
+    // Tidak ada yang dibersihkan ketika sessionStorage tidak tersedia.
+  }
+}
+
 function toVoteRecord(organizationIds: OrganizationId[]): VoteRecord {
   const record: VoteRecord = {};
   for (const organizationId of organizationIds) record[organizationId] = true;
@@ -229,6 +254,9 @@ export default function VotingApp({ mode }: { mode: "guest" | "kelas12" }) {
   const isGuest = mode === "guest";
   const [nis, setNis] = useState("");
   const [password, setPassword] = useState("");
+  const [guestUsername, setGuestUsername] = useState("");
+  const [guestPassword, setGuestPassword] = useState("");
+  const [guestAuthenticated, setGuestAuthenticated] = useState(false);
   const completionAudioRef = useRef<HTMLAudioElement | null>(null);
   const [voter, setVoter] = useState("");
   const [role, setRole] = useState<"student" | "admin" | null>(null);
@@ -253,11 +281,28 @@ export default function VotingApp({ mode }: { mode: "guest" | "kelas12" }) {
     let active = true;
     async function loadSession() {
       try {
-        const [response, candidateResponse] = await Promise.all([
+        const [response, candidateResponse, accessResponse] = await Promise.all([
           isGuest ? Promise.resolve(null) : fetch("/api/auth/session", { cache: "no-store" }),
           fetch("/api/election/candidates", { cache: "no-store" }),
+          isGuest
+            ? fetch("/api/auth/guest-access", { cache: "no-store" })
+            : Promise.resolve(null),
         ]);
         if (!active) return;
+
+        if (isGuest && accessResponse) {
+          if (accessResponse.status === 401) {
+            clearGuestAccessSession();
+            setGuestAuthenticated(false);
+          } else if (!accessResponse.ok) {
+            const accessData = (await accessResponse.json()) as { error?: string };
+            throw new Error(accessData.error ?? "Gagal memeriksa akses pemilih.");
+          } else {
+            // Cookie bisa saja masih ada dari tab lain. Login hanya otomatis
+            // dilanjutkan untuk tab yang memang sudah melewati form login.
+            setGuestAuthenticated(readGuestAccessSession());
+          }
+        }
 
         const candidateData = (await candidateResponse.json()) as {
           mpkMembers?: ElectionCandidates["mpkMembers"];
@@ -446,6 +491,42 @@ export default function VotingApp({ mode }: { mode: "guest" | "kelas12" }) {
     }
   }
 
+  async function handleGuestLogin(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (isSubmitting) return;
+    const username = guestUsername.trim();
+    if (!username || !guestPassword) {
+      setLoginError("Username dan password wajib diisi.");
+      return;
+    }
+
+    setLoginError("");
+    setAppError("");
+    setIsSubmitting(true);
+    try {
+      const response = await fetch("/api/auth/guest-access", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username, password: guestPassword }),
+      });
+      const data = (await response.json()) as { error?: string };
+      if (!response.ok) throw new Error(data.error ?? "Login pemilih tidak berhasil.");
+
+      storeGuestAccessSession();
+      setGuestAuthenticated(true);
+      setGuestUsername("");
+      setGuestPassword("");
+      setAppError("");
+    } catch (error) {
+      setLoginError(
+        error instanceof Error ? error.message : "Login pemilih belum dapat diproses.",
+      );
+      setGuestPassword("");
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
   async function handleStartGuest() {
     if (isSubmitting) return;
     setIsSubmitting(true);
@@ -472,6 +553,11 @@ export default function VotingApp({ mode }: { mode: "guest" | "kelas12" }) {
         candidateSelections?: CandidateSelections;
         error?: string;
       };
+      if (response.status === 401) {
+        clearGuestAccessSession();
+        setGuestAuthenticated(false);
+        throw new Error(data.error ?? "Silakan login terlebih dahulu.");
+      }
       if (!response.ok) throw new Error(data.error ?? "Sesi pemilih tamu belum dapat dibuat.");
 
       if (data.nis) storeGuestNis(data.nis);
@@ -683,6 +769,8 @@ export default function VotingApp({ mode }: { mode: "guest" | "kelas12" }) {
             <div className="login-form-panel motion-safe:animate-content-in [position:relative] [display:flex] [flex-direction:column] [padding:32px_42px_22px] max-[760px]:[padding:20px] max-[420px]:[padding-right:16px] max-[420px]:[padding-left:16px] [@media(max-height:700px)]:[padding-top:20px] [@media(max-height:700px)]:[padding-bottom:14px] [&_.primary-button]:[background:#c93246] [&_.primary-button:hover:not(:disabled)]:[background:#ad293b] [&_.primary-button:focus-visible]:[outline-color:#e7a0a7]" style={{ animationDelay: "180ms" }}>
               {isGuest ? (
                 <div className="[display:flex] [flex-direction:column] [flex:1]">
+                  {guestAuthenticated ? (
+                    <>
                   <div className="form-topline [display:flex] [justify-content:space-between] [align-items:center] [color:#9a8587] [font-size:8px] [font-weight:700] [letter-spacing:1px]">
                     <span>BILIK PEMILIHAN</span>
                     <span className="secure-label [color:#97565f] [&_span]:[color:#cb5260]"><span>✦</span> SUARA MANDARA</span>
@@ -730,6 +818,75 @@ export default function VotingApp({ mode }: { mode: "guest" | "kelas12" }) {
                   <span className="panel-ring [position:absolute] [right:-24px] [bottom:-34px] [width:96px] [height:96px] [border-radius:50%] [z-index:0] [pointer-events:none] border border-red-200/45" aria-hidden="true" />
                   <span className="panel-ring [position:absolute] [right:-8px] [bottom:-18px] [width:64px] [height:64px] [border-radius:50%] [z-index:0] [pointer-events:none] border border-red-300/55" aria-hidden="true" />
                   <span className="panel-ring [position:absolute] [right:8px] [bottom:-4px] [width:36px] [height:36px] [border-radius:50%] [z-index:0] [pointer-events:none] border border-red-300/65" aria-hidden="true" />
+                    </>
+                  ) : (
+                    <>
+                      <div className="form-topline [display:flex] [justify-content:space-between] [align-items:center] [color:#9a8587] [font-size:8px] [font-weight:700] [letter-spacing:1px]">
+                        <span>BILIK PEMILIHAN</span>
+                        <span className="secure-label [color:#97565f] [&_span]:[color:#cb5260]"><span>✦</span> SUARA MANDARA</span>
+                      </div>
+                      <div className="form-heading [position:relative] [margin-top:36px] [&_>_p]:[margin:13px_0_6px] [&_>_p]:[color:#927d7e] [&_>_p]:[font-size:12px] [&_h2]:[margin:0] [&_h2]:[color:#37282b] [&_h2]:[font:700_29px/1.16_'Manrope',_sans-serif] [&_h2]:[letter-spacing:-1.2px] max-[760px]:[margin-top:18px] [@media(max-height:700px)]:[margin-top:24px] max-[760px]:[&_h2]:[font-size:27px] [&_h2]:[font-family:'Nunito',_'DM_Sans',_sans-serif] [&_h2]:[font-weight:800]">
+                        <span className="form-icon [width:25px] [height:25px] [border-radius:8px] [display:grid] [place-items:center] [color:#b63d4d] [background:#fff0f1] [font-size:16px]">↗</span>
+                        <p>Selamat datang, pemilih!</p>
+                        <h2>Masuk untuk memilih.</h2>
+                        <span className="form-subtitle [display:block] [margin-top:10px] [color:#897a7b] [font-size:11px] [line-height:1.6]">
+                          Masukkan username dan password pemilih kelas 10 dan 11 untuk membuka bilik suara.
+                        </span>
+                      </div>
+                      <form className="login-form [display:flex] [flex-direction:column] [margin-top:18px] [&_label]:[margin:0_0_7px] [&_label]:[color:#5a4548] [&_label]:[font-size:10px] [&_label]:[font-weight:700] max-[760px]:[margin-top:12px] [@media(max-height:700px)]:[margin-top:12px]" onSubmit={(event) => void handleGuestLogin(event)}>
+                        <label htmlFor="guest-username">Username pemilih</label>
+                        <div className="input-wrap [height:43px] [display:flex] [align-items:center] [gap:10px] [margin-bottom:12px] [padding:0_12px] [border:1px_solid_#e8ebe4] [border-radius:7px] [background:#fffdfd] [transition:border-color_.2s,_box-shadow_.2s,_transform_.2s] [&:focus-within]:[border-color:#db7a84] [&:focus-within]:[box-shadow:0_0_0_3px_rgba(219,_122,_132,_.13)] [&:focus-within_.input-icon]:[color:#63814d] [&:focus-within_.input-icon]:[transform:scale(1.08)] [&_input]:[width:100%] [&_input]:[padding:0] [&_input]:[border:0] [&_input]:[outline:0] [&_input]:[color:#453337] [&_input]:[background:transparent] [&_input]:[font-size:10px] [&_input::placeholder]:[color:#b7a9aa] [border-color:#eee5e5]">
+                          <span className="input-icon nis-icon [color:#a37d80] [font-size:15px]" aria-hidden="true">#</span>
+                          <input
+                            id="guest-username"
+                            name="username"
+                            type="text"
+                            autoCapitalize="none"
+                            autoComplete="username"
+                            value={guestUsername}
+                            maxLength={32}
+                            onChange={(event) => {
+                              setGuestUsername(event.target.value);
+                              setLoginError("");
+                            }}
+                            required
+                          />
+                        </div>
+                        <label htmlFor="guest-password">Password pemilih</label>
+                        <div className="input-wrap [height:43px] [display:flex] [align-items:center] [gap:10px] [margin-bottom:16px] [padding:0_12px] [border:1px_solid_#e8ebe4] [border-radius:7px] [background:#fffdfd] [transition:border-color_.2s,_box-shadow_.2s,_transform_.2s] [&:focus-within]:[border-color:#db7a84] [&:focus-within]:[box-shadow:0_0_0_3px_rgba(219,_122,_132,_.13)] [&_input]:[width:100%] [&_input]:[padding:0] [&_input]:[border:0] [&_input]:[outline:0] [&_input]:[color:#453337] [&_input]:[background:transparent] [&_input]:[font-size:10px] [&_input::placeholder]:[color:#b7a9aa] [border-color:#eee5e5]">
+                          <span className="input-icon lock-icon [color:#a37d80] [font-size:13px]" aria-hidden="true">▣</span>
+                          <input
+                            id="guest-password"
+                            name="password"
+                            type="password"
+                            autoComplete="current-password"
+                            placeholder="Masukkan password"
+                            value={guestPassword}
+                            onChange={(event) => {
+                              setGuestPassword(event.target.value);
+                              setLoginError("");
+                            }}
+                            maxLength={64}
+                            required
+                          />
+                        </div>
+                        {loginError && <p className="form-error [margin:-7px_0_10px] [color:#b6473d] [font-size:10px]" role="alert">{loginError}</p>}
+                        {appError && <p className="form-error [margin:-7px_0_10px] [color:#b6473d] [font-size:10px]" role="alert">{appError}</p>}
+                        <button className="primary-button login-button [height:44px] [border:0] [border-radius:7px] [display:inline-flex] [align-items:center] [justify-content:center] [gap:14px] [color:#f9faef] [background:#17483b] [font-size:10px] [font-weight:700] [cursor:pointer] [transition:background_.2s,_transform_.2s,_box-shadow_.2s,_opacity_.2s] [&:hover:not(:disabled)]:[background:#225d4b] [&:hover:not(:disabled)]:[transform:translateY(-1px)] [&:active:not(:disabled)]:[transform:translateY(0)_scale(.98)] [&:disabled]:[cursor:wait] [&:focus-visible]:[outline:3px_solid_#b5cd79] [&:focus-visible]:[outline-offset:3px] [&_span]:[font-size:15px] [&_span]:[font-weight:400]" type="submit" disabled={isSubmitting}>
+                          {isSubmitting ? "Memeriksa data..." : "Masuk memilih"} {isSubmitting ? (
+                            <span className="button-spinner motion-safe:animate-spin [width:13px] [height:13px] [flex:0_0_auto] [border:2px_solid_rgba(255,255,255,.4)] [border-top-color:currentColor] [border-radius:50%]" aria-hidden="true" />
+                          ) : (
+                            <span aria-hidden="true">→</span>
+                          )}
+                        </button>
+                      </form>
+                      <p className="demo-notice [margin:8px_0_0_16px] [color:#a18e8f] [font-size:8px] max-[760px]:[display:none] [@media(max-height:700px)]:[display:none]">Akses pemilih kelas 10 dan 11 diberikan oleh pengelola sekolah.</p>
+                      <div className="login-footer [margin-top:auto] [padding-top:20px] [border-top:1px_solid_#f0f1ec] [display:flex] [justify-content:space-between] [color:#a28f90] [font-size:8px] [gap:10px] max-[420px]:[font-size:7px] [border-color:#f1e9e9] max-[760px]:[margin-top:12px] max-[760px]:[padding-top:10px] [@media(max-height:700px)]:[padding-top:12px]"><span>© 2026 Suara Mandara</span><span className="login-footer-credit">Dikembangkan oleh Dhika Sumarta dan Dean Putra</span></div>
+                      <span className="panel-ring [position:absolute] [right:-24px] [bottom:-34px] [width:96px] [height:96px] [border-radius:50%] [z-index:0] [pointer-events:none] border border-red-200/45" aria-hidden="true" />
+                      <span className="panel-ring [position:absolute] [right:-8px] [bottom:-18px] [width:64px] [height:64px] [border-radius:50%] [z-index:0] [pointer-events:none] border border-red-300/55" aria-hidden="true" />
+                      <span className="panel-ring [position:absolute] [right:8px] [bottom:-4px] [width:36px] [height:36px] [border-radius:50%] [z-index:0] [pointer-events:none] border border-red-300/65" aria-hidden="true" />
+                    </>
+                  )}
                 </div>
               ) : (
                 <>

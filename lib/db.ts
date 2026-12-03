@@ -157,6 +157,12 @@ function createDatabase() {
 export function getDatabase() {
   const database = globalForDatabase.suaraMandaraDatabase ??= createDatabase();
   database.exec(`
+    CREATE TABLE IF NOT EXISTS guest_access_sessions (
+      token_hash TEXT PRIMARY KEY NOT NULL,
+      expires_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS guest_access_sessions_expires_at
+      ON guest_access_sessions(expires_at);
     CREATE TABLE IF NOT EXISTS election_candidate_counts (
       organization_id TEXT PRIMARY KEY NOT NULL CHECK (organization_id IN ('osis', 'ky')),
       candidate_count INTEGER NOT NULL CHECK (candidate_count BETWEEN 2 AND 3)

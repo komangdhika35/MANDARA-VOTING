@@ -159,8 +159,8 @@ A voter chooses one pair per organization. Candidate IDs are predefined in `lib/
 
 The current UI and README distinguish two class flows:
 
-- Grades 10/11: an attendance/participation-oriented flow.
-- Grade 12: the normal voting flow.
+- Grades 10/11: the root page `/` requires a shared guest-access login before the ballot can be opened. A successful login stores a separate session-scoped HTTP-only access cookie plus a `sessionStorage` marker; `/api/auth/guest` rejects requests without the cookie. After login, the guest flow can be started repeatedly within the same tab/browser session without logging in again. Closing the website/tab or browser requires the username and password again. This is a shared access gate, not per-student authentication.
+- Grade 12: `/kelas12` uses the normal NIS/password voting flow.
 
 The distinction must be preserved unless the product owner explicitly changes the rules. Do not assume the class selector alone enforces voting eligibility: the vote API currently validates sessions, organizations, positions, and candidate IDs, but does not independently validate a student's grade level.
 
@@ -176,6 +176,7 @@ Implementation: `lib/auth.ts` and `app/api/auth/*`.
 - Session lifetime is 12 hours.
 - Cookies are HTTP-only, `SameSite=Strict`, path `/`, and secure in production.
 - Student sessions are stored in `sessions`; admin sessions are stored in `admin_sessions`.
+- The grades 10/11 access gate uses a separate `suara-mandara-guest-access` cookie. Only its SHA-256 hash is stored in `guest_access_sessions`; the server still caps the session at 12 hours, but the cookie is session-scoped (no `maxAge`), so it disappears when the browser closes. The client also keeps a `sessionStorage` marker so a new tab/session must log in again. It does not grant an admin session or a student voting session by itself.
 - Session checks enforce expiration. Student checks also require an active voter record.
 - Logout removes the current token from both session tables and deletes the cookie.
 
@@ -251,6 +252,7 @@ Important tables:
 | `voter_ids` | Student identifier aliases |
 | `sessions` | Student sessions |
 | `admin_sessions` | Admin sessions |
+| `guest_access_sessions` | Shared grades 10/11 access sessions |
 | `participation` | Completed organization participation |
 | `election_candidates` | Candidate-pair identity and names |
 | `election_candidate_details` | Pair photos, vision, and mission |
@@ -309,6 +311,9 @@ Avoid adding endpoints or UI that disclose individual voter selections without a
 | `POST` | `/api/auth/login` | Student/admin login | Public entry point |
 | `GET` | `/api/auth/session` | Read current session | Session cookie |
 | `DELETE` | `/api/auth/session` | End current session | Session cookie |
+| `GET` | `/api/auth/guest-access` | Check grades 10/11 access cookie | Guest access cookie |
+| `POST` | `/api/auth/guest-access` | Log in to the grades 10/11 access gate | Public entry point |
+| `POST` | `/api/auth/guest` | Start or resume a guest ballot session | Guest access cookie |
 | `GET` | `/api/election/candidates` | Read candidate profiles/configuration | Currently public |
 | `POST` | `/api/votes` | Submit a ballot/choice | Student session |
 | `PUT` | `/api/admin/candidates` | Save candidate configuration | Admin session |
