@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
-import { createSession } from "@/lib/auth";
+import { createSession, getGuestAccess } from "@/lib/auth";
 import { getCandidateSelections, getMpkSelections } from "@/lib/candidates";
 import { getDatabase } from "@/lib/db";
 import { organizationIds } from "@/lib/election";
@@ -13,6 +13,13 @@ type ResumeBody = { nis?: unknown };
 
 export async function POST(request: Request) {
   try {
+    if (!(await getGuestAccess())) {
+      return NextResponse.json(
+        { error: "Login pemilih kelas 10 dan 11 diperlukan sebelum memilih." },
+        { status: 401 },
+      );
+    }
+
     let body: ResumeBody = {};
     try {
       const parsed = await request.json();

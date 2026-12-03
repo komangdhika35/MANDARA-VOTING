@@ -29,6 +29,14 @@ CREATE TABLE IF NOT EXISTS admin_sessions (
 
 CREATE INDEX IF NOT EXISTS admin_sessions_expires_at ON admin_sessions(expires_at);
 
+-- Akses masuk untuk pemilih kelas 10/11. Tidak menyimpan identitas siswa.
+CREATE TABLE IF NOT EXISTS guest_access_sessions (
+  token_hash TEXT PRIMARY KEY NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS guest_access_sessions_expires_at ON guest_access_sessions(expires_at);
+
 CREATE TABLE IF NOT EXISTS participation (
   nis TEXT NOT NULL REFERENCES voters(nis),
   organization_id TEXT NOT NULL CHECK (organization_id IN ('mpk', 'osis', 'ky')),

@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import { getDatabase } from "@/lib/db";
 
 const SESSION_COOKIE = "suara-mandara-session";
+const GUEST_ACCESS_COOKIE = "suara-mandara-guest-access";
 const SESSION_DURATION_SECONDS = 60 * 60 * 12;
 
 function hashToken(token: string) {
@@ -43,6 +44,36 @@ export async function createAdminSession() {
     path: "/",
     maxAge: SESSION_DURATION_SECONDS,
   });
+}
+
+export async function createGuestAccess() {
+  const token = randomBytes(32).toString("hex");
+  const expiresAt = Math.floor(Date.now() / 1000) + SESSION_DURATION_SECONDS;
+
+  getDatabase()
+    .prepare("INSERT INTO guest_access_sessions (token_hash, expires_at) VALUES (?, ?)")
+    .run(hashToken(token), expiresAt);
+
+  const cookieStore = await cookies();
+  cookieStore.set(GUEST_ACCESS_COOKIE, token, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "strict",
+    path: "/",
+    // Sengaja tanpa maxAge: cookie akses hanya berlaku selama browser terbuka.
+  });
+}
+
+export async function getGuestAccess() {
+  const cookieStore = await cookies();
+  const token = cookieStore.get(GUEST_ACCESS_COOKIE)?.value;
+  if (!token) return false;
+
+  const session = getDatabase()
+    .prepare("SELECT 1 FROM guest_access_sessions WHERE token_hash = ? AND expires_at > ?")
+    .get(hashToken(token), Math.floor(Date.now() / 1000));
+
+  return Boolean(session);
 }
 
 export async function getAdminSession() {
